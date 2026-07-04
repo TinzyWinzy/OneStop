@@ -30,7 +30,9 @@ import {
   MenuItemVariant,
   VariantOption,
   DriverProfile,
-  DriverEarning
+  DriverEarning,
+  CommissionSetting,
+  Promotion
 } from './types';
 
 // Variant System helpers
@@ -445,6 +447,8 @@ interface OneStopStore {
   auditLogs: AuditLog[];
   adminNotifications: AdminNotification[];
   lastCheckBoostExpiryTime: string | null;
+  commissionSettings: CommissionSetting[];
+  promotions: Promotion[];
 
   // Driver system states
   driverProfile: DriverProfile | null;
@@ -580,6 +584,61 @@ interface OneStopStore {
   listMenuItemsByMerchant: (merchantId: string, categoryId?: string) => Promise<MenuItem[]>;
   getMenuItem: (id: string) => Promise<MenuItem | null>;
   searchItems: (query: string, merchantType?: string, lat?: number, lng?: number, radius?: number) => Promise<MenuItem[]>;
+
+  // Admin and driver KYC actions
+  getDashboardStats: () => Promise<{
+    totalUsers: number;
+    totalMerchants: number;
+    totalDrivers: number;
+    totalOrdersToday: number;
+    revenueToday: number;
+    revenueThisMonth: number;
+    pendingMerchantsCount: number;
+    pendingDriversCount: number;
+    activeOrdersByStatus: Record<string, number>;
+  }>;
+  getPendingMerchants: () => Promise<MerchantProfile[]>;
+  getPendingDrivers: () => Promise<DriverProfile[]>;
+  approveDriver: (driverId: string) => Promise<void>;
+  rejectDriver: (driverId: string, reason: string) => Promise<void>;
+  getOrders: (filters?: {
+    status?: Order['status'];
+    dateRange?: { start: string; end: string };
+    merchantId?: string;
+    customerId?: string;
+    sortBy?: 'createdAt' | 'total';
+    sortOrder?: 'asc' | 'desc';
+    page?: number;
+    limit?: number;
+  }) => Promise<{ items: Order[]; total: number }>;
+  updateCommissionSettings: (rate: number) => Promise<void>;
+  createPromotion: (promo: Omit<Promotion, 'usageCount' | 'createdAt'>) => Promise<Promotion>;
+  getReports: (filters: {
+    period: 'day' | 'week' | 'month';
+    startDate?: string;
+    endDate?: string;
+  }) => Promise<{
+    revenueData: { period: string; amount: number; orderCount: number }[];
+    merchantPerformance: { merchantId: string; name: string; revenue: number; orderCount: number }[];
+    driverPerformance: { driverId: string; name: string; earnings: number; orderCount: number }[];
+    csvString: string;
+  }>;
+  forceCancelOrder: (orderId: string, reason: string) => Promise<void>;
+  forceRefund: (orderId: string, reason: string) => Promise<void>;
+
+  listAuditLogs: (filters?: {
+    action?: string;
+    entityType?: string;
+    page?: number;
+    limit?: number;
+  }) => Promise<{ items: AuditLog[]; total: number }>;
+  listNotifications: (userId?: string) => Promise<AdminNotification[]>;
+
+  registerDriverProfile: (input: {
+    licenseNumber: string;
+    vehicleType: 'BICYCLE' | 'MOTORCYCLE' | 'CAR';
+    nationalId: string;
+  }) => Promise<DriverProfile>;
 }
 
 const SEED_DRIVER_PROFILES: DriverProfile[] = [
@@ -647,6 +706,44 @@ export const useStore = create<OneStopStore>()(
       auditLogs: [],
       adminNotifications: [],
       lastCheckBoostExpiryTime: null,
+      commissionSettings: [
+        {
+          id: 'default',
+          rate: 0.12,
+          updatedBy: 'system',
+          updatedAt: new Date().toISOString()
+        }
+      ],
+      promotions: [
+        {
+          id: 'promo_welcome10',
+          code: 'WELCOME10',
+          type: 'PERCENTAGE',
+          value: 10,
+          minOrder: 0,
+          maxDiscount: 100,
+          usageLimit: 1000,
+          usageCount: 0,
+          validFrom: new Date(Date.now() - 3600000 * 24).toISOString(),
+          validUntil: new Date(Date.now() + 3600000 * 24 * 30).toISOString(),
+          applicableMerchantIds: 'ALL',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'promo_baobab20',
+          code: 'BAOBAB20',
+          type: 'PERCENTAGE',
+          value: 20,
+          minOrder: 15,
+          maxDiscount: 50,
+          usageLimit: 500,
+          usageCount: 0,
+          validFrom: new Date(Date.now() - 3600000 * 24).toISOString(),
+          validUntil: new Date(Date.now() + 3600000 * 24 * 30).toISOString(),
+          applicableMerchantIds: 'ALL',
+          createdAt: new Date().toISOString()
+        }
+      ],
 
       setCurrentUser: (user) => set({ currentUser: user, activeRole: user ? user.role : 'CUSTOMER' }),
       setOnboardingUser: (user) => set({ onboardingUser: user }),
@@ -839,6 +936,9 @@ export const useStore = create<OneStopStore>()(
       // SQL Connect Mutations
       createMerchantProfile: async (input) => {
         const newId = `m_${Date.now()}`;
+        const defaultCS = get().commissionSettings?.find(cs => cs.id === 'default');
+        const defaultRate = defaultCS ? defaultCS.rate : 0.10;
+
         const newMerchant: MerchantProfile = {
           userId: newId,
           businessName: input.businessName,
@@ -853,7 +953,7 @@ export const useStore = create<OneStopStore>()(
           addressLat: input.addressLat || -17.9244,
           addressLng: input.addressLng || 25.8423,
           deliveryRadiusKm: input.deliveryRadiusKm || 5.0,
-          commissionRate: 0.10, // Pending profile defaults
+          commissionRate: defaultRate, // Pending profile defaults
           isFeatured: false,
           boostEnabled: false,
           averageRating: 0.0,
@@ -1316,6 +1416,15 @@ export const useStore = create<OneStopStore>()(
         const currentUser = get().currentUser;
         if (!currentUser || currentUser.role !== 'DRIVER') return;
         
+        // CHECK IF DRIVER IS APPROVED
+        const profile = get().driverProfiles?.find(p => p.userId === currentUser.id);
+        if (profile && profile.status && profile.status !== 'APPROVED') {
+          throw new Error(`Cannot go online. Your profile status is currently "${profile.status}".`);
+        }
+        if (!profile) {
+          throw new Error("Please register and submit your KYC documents first.");
+        }
+        
         const newOnDuty = !get().driverOnDuty;
         
         // Update state
@@ -1331,31 +1440,9 @@ export const useStore = create<OneStopStore>()(
           return p;
         });
         
-        // If our profile isn't in the list (e.g. newly onboarded/logged in user), let's create and add it
-        const currentProfile = updatedProfiles.find(p => p.userId === currentUser.id);
-        if (!currentProfile) {
-          const newProfile: DriverProfile = {
-            userId: currentUser.id,
-            isAvailable: newOnDuty,
-            rating: 5.0,
-            totalRatings: 0,
-            ratingSum: 0,
-            lastDeliveryTime: new Date(0).toISOString(),
-            totalEarnings: 0,
-            lat: -17.9244,
-            lng: 25.8423
-          };
-          set({ 
-            driverProfile: newProfile,
-            driverProfiles: [...get().driverProfiles, newProfile]
-          });
-          // Write profile to firestore
-          await setDoc(doc(db, 'drivers', currentUser.id), newProfile);
-        } else {
-          set({ driverProfiles: updatedProfiles });
-          // Write profile to firestore
-          await setDoc(doc(db, 'drivers', currentUser.id), currentProfile);
-        }
+        set({ driverProfiles: updatedProfiles });
+        // Write profile to firestore
+        await setDoc(doc(db, 'drivers', currentUser.id), { ...profile, isAvailable: newOnDuty });
       },
 
       updateLocation: async (lat, lng) => {
@@ -1864,12 +1951,51 @@ export const useStore = create<OneStopStore>()(
         let discount = 0;
         if (promoCode) {
           const code = promoCode.toUpperCase();
-          if (code === 'WELCOME10') {
-            discount = parseFloat((subtotal * 0.10).toFixed(2));
-          } else if (code === 'FREE5') {
-            discount = Math.min(5.00, subtotal);
-          } else if (code === 'BAOBAB20') {
-            discount = parseFloat((subtotal * 0.20).toFixed(2));
+          const dynamicPromos = get().promotions || [];
+          const promo = dynamicPromos.find(p => p.code.toUpperCase() === code);
+          if (promo) {
+            const now = new Date().toISOString();
+            const isValidDate = now >= promo.validFrom && now <= promo.validUntil;
+            const isWithinLimit = promo.usageCount < promo.usageLimit;
+            const meetsMinOrder = subtotal >= promo.minOrder;
+            const isApplicableMerchant = promo.applicableMerchantIds === 'ALL' || promo.applicableMerchantIds.includes(merchantId);
+
+            if (!isValidDate) {
+              throw new Error("Promo code has expired or is not yet active.");
+            }
+            if (!isWithinLimit) {
+              throw new Error("Promo code usage limit reached.");
+            }
+            if (!meetsMinOrder) {
+              throw new Error(`Minimum order of $${promo.minOrder.toFixed(2)} is required for this promo.`);
+            }
+            if (!isApplicableMerchant) {
+              throw new Error("This promo code is not applicable to this merchant.");
+            }
+
+            if (promo.type === 'PERCENTAGE') {
+              let calculated = subtotal * (promo.value / 100);
+              if (promo.maxDiscount) {
+                calculated = Math.min(calculated, promo.maxDiscount);
+              }
+              discount = parseFloat(calculated.toFixed(2));
+            } else if (promo.type === 'FIXED') {
+              discount = Math.min(promo.value, subtotal);
+            }
+            
+            // Increment usageCount in state
+            promo.usageCount += 1;
+            set({ promotions: [...dynamicPromos] });
+          } else {
+            if (code === 'WELCOME10') {
+              discount = parseFloat((subtotal * 0.10).toFixed(2));
+            } else if (code === 'FREE5') {
+              discount = Math.min(5.00, subtotal);
+            } else if (code === 'BAOBAB20') {
+              discount = parseFloat((subtotal * 0.20).toFixed(2));
+            } else {
+              throw new Error("Invalid promo code.");
+            }
           }
         }
 
@@ -2423,6 +2549,544 @@ export const useStore = create<OneStopStore>()(
         });
 
         return filtered;
+      },
+
+      getDashboardStats: async () => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized. Role-based access enforced.');
+        }
+
+        const merchantsList = get().merchants || [];
+        const driversList = get().driverProfiles || [];
+        const ordersList = get().orders || [];
+
+        const totalUsers = new Set([
+          ...ordersList.map(o => o.customerId),
+          ...driversList.map(d => d.userId),
+          ...merchantsList.map(m => m.userId),
+          currentUser.id
+        ]).size;
+
+        const totalMerchants = merchantsList.filter(m => m.status === 'APPROVED').length;
+        const totalDrivers = driversList.filter(d => d.status === 'APPROVED' || !d.status).length; // Default to approved if no status
+
+        const todayStr = new Date().toISOString().split('T')[0];
+        const ordersToday = ordersList.filter(o => o.createdAt.startsWith(todayStr));
+        const totalOrdersToday = ordersToday.length;
+
+        const revenueToday = ordersToday
+          .filter(o => o.paymentStatus === 'PAID' && o.status !== 'CANCELLED')
+          .reduce((sum, o) => sum + o.total, 0);
+
+        const currentMonthStr = new Date().toISOString().substring(0, 7); // YYYY-MM
+        const revenueThisMonth = ordersList
+          .filter(o => o.createdAt.startsWith(currentMonthStr) && o.paymentStatus === 'PAID' && o.status !== 'CANCELLED')
+          .reduce((sum, o) => sum + o.total, 0);
+
+        const pendingMerchantsCount = merchantsList.filter(m => m.status === 'PENDING_APPROVAL').length;
+        const pendingDriversCount = driversList.filter(d => d.status === 'PENDING_APPROVAL').length;
+
+        const activeOrdersByStatus: Record<string, number> = {};
+        ordersList.forEach(o => {
+          if (o.status !== 'DELIVERED' && o.status !== 'CANCELLED') {
+            activeOrdersByStatus[o.status] = (activeOrdersByStatus[o.status] || 0) + 1;
+          }
+        });
+
+        return {
+          totalUsers,
+          totalMerchants,
+          totalDrivers,
+          totalOrdersToday,
+          revenueToday: parseFloat(revenueToday.toFixed(2)),
+          revenueThisMonth: parseFloat(revenueThisMonth.toFixed(2)),
+          pendingMerchantsCount,
+          pendingDriversCount,
+          activeOrdersByStatus
+        };
+      },
+
+      getPendingMerchants: async () => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+        return get().merchants.filter(m => m.status === 'PENDING_APPROVAL');
+      },
+
+      getPendingDrivers: async () => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+        return get().driverProfiles.filter(d => d.status === 'PENDING_APPROVAL');
+      },
+
+      approveDriver: async (driverId) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const updated = get().driverProfiles.map(d => {
+          if (d.userId === driverId) {
+            return {
+              ...d,
+              status: 'APPROVED' as const,
+              approvedBy: currentUser.displayName || 'Admin Console',
+              approvedAt: new Date().toISOString()
+            };
+          }
+          return d;
+        });
+
+        // Set custom claims
+        await get().updateUserRoleClaims(driverId, 'DRIVER');
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'APPROVE_DRIVER_CALLABLE',
+          entityType: 'DriverProfile',
+          entityId: driverId,
+          oldValue: 'PENDING_APPROVAL',
+          newValue: { status: 'APPROVED' },
+          createdAt: new Date().toISOString()
+        };
+
+        set({
+          driverProfiles: updated,
+          auditLogs: [logEntry, ...get().auditLogs]
+        });
+      },
+
+      rejectDriver: async (driverId, reason) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const updated = get().driverProfiles.map(d => {
+          if (d.userId === driverId) {
+            return {
+              ...d,
+              status: 'REJECTED' as const
+            };
+          }
+          return d;
+        });
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'REJECT_DRIVER_CALLABLE',
+          entityType: 'DriverProfile',
+          entityId: driverId,
+          oldValue: 'PENDING_APPROVAL',
+          newValue: { status: 'REJECTED', reason },
+          createdAt: new Date().toISOString()
+        };
+
+        set({
+          driverProfiles: updated,
+          auditLogs: [logEntry, ...get().auditLogs]
+        });
+      },
+
+      getOrders: async (filters) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        let filtered = [...get().orders];
+
+        if (filters?.status) {
+          filtered = filtered.filter(o => o.status === filters.status);
+        }
+        if (filters?.merchantId) {
+          filtered = filtered.filter(o => o.merchantId === filters.merchantId);
+        }
+        if (filters?.customerId) {
+          filtered = filtered.filter(o => o.customerId === filters.customerId);
+        }
+        if (filters?.dateRange) {
+          const { start, end } = filters.dateRange;
+          filtered = filtered.filter(o => o.createdAt >= start && o.createdAt <= end);
+        }
+
+        const sortBy = filters?.sortBy || 'createdAt';
+        const sortOrder = filters?.sortOrder || 'desc';
+
+        filtered.sort((a, b) => {
+          let valA: any = a[sortBy];
+          let valB: any = b[sortBy];
+          if (typeof valA === 'string') {
+            return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+          }
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        });
+
+        const page = filters?.page || 1;
+        const limit = filters?.limit || 20;
+        const startIdx = (page - 1) * limit;
+        const paginated = filtered.slice(startIdx, startIdx + limit);
+
+        return {
+          items: paginated,
+          total: filtered.length
+        };
+      },
+
+      updateCommissionSettings: async (rate) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const newSetting: CommissionSetting = {
+          id: 'default',
+          rate,
+          updatedBy: currentUser.displayName || 'Admin',
+          updatedAt: new Date().toISOString()
+        };
+
+        const oldSetting = get().commissionSettings?.find(cs => cs.id === 'default');
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'UPDATE_COMMISSION_SETTINGS',
+          entityType: 'CommissionSetting',
+          entityId: 'default',
+          oldValue: oldSetting ? { rate: oldSetting.rate } : null,
+          newValue: { rate },
+          createdAt: new Date().toISOString()
+        };
+
+        set({
+          commissionSettings: [newSetting],
+          auditLogs: [logEntry, ...get().auditLogs]
+        });
+      },
+
+      createPromotion: async (promoInput) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const newPromo: Promotion = {
+          ...promoInput,
+          usageCount: 0,
+          createdAt: new Date().toISOString()
+        };
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'CREATE_PROMOTION',
+          entityType: 'Promotion',
+          entityId: newPromo.id,
+          oldValue: null,
+          newValue: newPromo,
+          createdAt: new Date().toISOString()
+        };
+
+        set({
+          promotions: [newPromo, ...get().promotions],
+          auditLogs: [logEntry, ...get().auditLogs]
+        });
+
+        return newPromo;
+      },
+
+      getReports: async (filters) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const ordersList = get().orders || [];
+        const period = filters.period;
+
+        // Filter by date if provided
+        let filteredOrders = ordersList.filter(o => o.paymentStatus === 'PAID' && o.status !== 'CANCELLED');
+        if (filters.startDate) {
+          filteredOrders = filteredOrders.filter(o => o.createdAt >= filters.startDate!);
+        }
+        if (filters.endDate) {
+          filteredOrders = filteredOrders.filter(o => o.createdAt <= filters.endDate!);
+        }
+
+        // Group revenue by period
+        const revenueMap: Record<string, { amount: number; orderCount: number }> = {};
+        filteredOrders.forEach(o => {
+          let key = '';
+          if (period === 'day') {
+            key = o.createdAt.split('T')[0];
+          } else if (period === 'week') {
+            const d = new Date(o.createdAt);
+            const startOfWeek = new Date(d.setDate(d.getDate() - d.getDay())).toISOString().split('T')[0];
+            key = `Week of ${startOfWeek}`;
+          } else {
+            key = o.createdAt.substring(0, 7); // YYYY-MM
+          }
+
+          if (!revenueMap[key]) {
+            revenueMap[key] = { amount: 0, orderCount: 0 };
+          }
+          revenueMap[key].amount += o.total;
+          revenueMap[key].orderCount += 1;
+        });
+
+        const revenueData = Object.entries(revenueMap).map(([periodStr, stats]) => ({
+          period: periodStr,
+          amount: parseFloat(stats.amount.toFixed(2)),
+          orderCount: stats.orderCount
+        })).sort((a, b) => a.period.localeCompare(b.period));
+
+        // Merchant performance
+        const merchantMap: Record<string, { name: string; revenue: number; orderCount: number }> = {};
+        filteredOrders.forEach(o => {
+          const m = get().merchants.find(x => x.userId === o.merchantId);
+          const name = m ? m.businessName : 'Unknown Outlet';
+          if (!merchantMap[o.merchantId]) {
+            merchantMap[o.merchantId] = { name, revenue: 0, orderCount: 0 };
+          }
+          merchantMap[o.merchantId].revenue += o.total;
+          merchantMap[o.merchantId].orderCount += 1;
+        });
+
+        const merchantPerformance = Object.entries(merchantMap).map(([mId, stats]) => ({
+          merchantId: mId,
+          name: stats.name,
+          revenue: parseFloat(stats.revenue.toFixed(2)),
+          orderCount: stats.orderCount
+        })).sort((a, b) => b.revenue - a.revenue);
+
+        // Driver performance
+        const driverMap: Record<string, { name: string; earnings: number; orderCount: number }> = {};
+        filteredOrders.forEach(o => {
+          if (o.driverId) {
+            const d = get().driverProfiles.find(x => x.userId === o.driverId);
+            const name = d?.userId || 'Unknown Driver';
+            if (!driverMap[o.driverId]) {
+              driverMap[o.driverId] = { name, earnings: 0, orderCount: 0 };
+            }
+            const driverEarning = o.driverEarnings || 5.00;
+            driverMap[o.driverId].earnings += driverEarning;
+            driverMap[o.driverId].orderCount += 1;
+          }
+        });
+
+        const driverPerformance = Object.entries(driverMap).map(([dId, stats]) => ({
+          driverId: dId,
+          name: stats.name,
+          earnings: parseFloat(stats.earnings.toFixed(2)),
+          orderCount: stats.orderCount
+        })).sort((a, b) => b.earnings - a.earnings);
+
+        // Generate CSV string
+        let csv = 'REPORT_TYPE,PERIOD,METRIC_NAME,REVENUE_OR_EARNINGS,ORDER_COUNT\n';
+        revenueData.forEach(r => {
+          csv += `RevenueByPeriod,${r.period},Total Revenue,$${r.amount.toFixed(2)},${r.orderCount}\n`;
+        });
+        merchantPerformance.forEach(m => {
+          csv += `MerchantPerformance,N/A,${m.name.replace(/,/g, '')},$${m.revenue.toFixed(2)},${m.orderCount}\n`;
+        });
+        driverPerformance.forEach(d => {
+          csv += `DriverPerformance,N/A,${d.name.replace(/,/g, '')},$${d.earnings.toFixed(2)},${d.orderCount}\n`;
+        });
+
+        return {
+          revenueData,
+          merchantPerformance,
+          driverPerformance,
+          csvString: csv
+        };
+      },
+
+      forceCancelOrder: async (orderId, reason) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const ordersList = get().orders;
+        const idx = ordersList.findIndex(o => o.id === orderId);
+        if (idx === -1) {
+          throw new Error('Order not found.');
+        }
+
+        const oldOrder = ordersList[idx];
+        const updatedOrder: Order = {
+          ...oldOrder,
+          status: 'CANCELLED',
+          cancelledAt: new Date().toISOString(),
+          statusHistory: [
+            ...oldOrder.statusHistory,
+            {
+              status: 'CANCELLED',
+              timestamp: new Date().toISOString(),
+              notes: `ADMIN FORCE CANCEL: ${reason}`
+            }
+          ]
+        };
+
+        const updatedOrders = [...ordersList];
+        updatedOrders[idx] = updatedOrder;
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'FORCE_CANCEL_ORDER',
+          entityType: 'Order',
+          entityId: orderId,
+          oldValue: { status: oldOrder.status },
+          newValue: { status: 'CANCELLED', reason },
+          createdAt: new Date().toISOString()
+        };
+
+        set({
+          orders: updatedOrders,
+          auditLogs: [logEntry, ...get().auditLogs]
+        });
+
+        await setDoc(doc(db, 'orders', orderId), updatedOrder);
+      },
+
+      forceRefund: async (orderId, reason) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        const ordersList = get().orders;
+        const idx = ordersList.findIndex(o => o.id === orderId);
+        if (idx === -1) {
+          throw new Error('Order not found.');
+        }
+
+        const oldOrder = ordersList[idx];
+        const updatedOrder: Order = {
+          ...oldOrder,
+          status: 'REFUNDED' as any,
+          paymentStatus: 'FAILED',
+          refundedAt: new Date().toISOString(),
+          statusHistory: [
+            ...oldOrder.statusHistory,
+            {
+              status: 'REFUNDED' as any,
+              timestamp: new Date().toISOString(),
+              notes: `ADMIN FORCE REFUND: ${reason}`
+            }
+          ]
+        };
+
+        const updatedOrders = [...ordersList];
+        updatedOrders[idx] = updatedOrder;
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'FORCE_REFUND_ORDER',
+          entityType: 'Order',
+          entityId: orderId,
+          oldValue: { paymentStatus: oldOrder.paymentStatus },
+          newValue: { paymentStatus: 'REFUNDED', reason },
+          createdAt: new Date().toISOString()
+        };
+
+        set({
+          orders: updatedOrders,
+          auditLogs: [logEntry, ...get().auditLogs]
+        });
+
+        await setDoc(doc(db, 'orders', orderId), updatedOrder);
+      },
+
+      listAuditLogs: async (filters) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          throw new Error('Unauthorized.');
+        }
+
+        let logs = [...get().auditLogs];
+        if (filters?.action) {
+          logs = logs.filter(l => l.action === filters.action);
+        }
+        if (filters?.entityType) {
+          logs = logs.filter(l => l.entityType === filters.entityType);
+        }
+
+        const page = filters?.page || 1;
+        const limit = filters?.limit || 20;
+        const startIdx = (page - 1) * limit;
+
+        return {
+          items: logs.slice(startIdx, startIdx + limit),
+          total: logs.length
+        };
+      },
+
+      listNotifications: async (userId) => {
+        const currentUser = get().currentUser;
+        if (!currentUser || currentUser.role !== 'ADMIN') {
+          return [];
+        }
+        return get().adminNotifications;
+      },
+
+      registerDriverProfile: async (input) => {
+        const currentUser = get().currentUser;
+        if (!currentUser) {
+          throw new Error('You must be logged in to onboard.');
+        }
+
+        const newProfile: DriverProfile = {
+          userId: currentUser.id,
+          isAvailable: false,
+          rating: 5.0,
+          totalRatings: 0,
+          ratingSum: 0,
+          lastDeliveryTime: new Date(0).toISOString(),
+          totalEarnings: 0,
+          lat: -17.9244,
+          lng: 25.8423,
+          status: 'PENDING_APPROVAL',
+          licenseNumber: input.licenseNumber,
+          vehicleType: input.vehicleType,
+          nationalId: input.nationalId,
+        };
+
+        const updatedProfiles = [
+          ...get().driverProfiles.filter(p => p.userId !== currentUser.id),
+          newProfile
+        ];
+
+        set({
+          driverProfile: newProfile,
+          driverProfiles: updatedProfiles
+        });
+
+        await setDoc(doc(db, 'drivers', currentUser.id), newProfile);
+
+        const logEntry: AuditLog = {
+          id: `log_${Date.now()}`,
+          userId: currentUser.id,
+          action: 'REGISTER_DRIVER_KYC',
+          entityType: 'DriverProfile',
+          entityId: currentUser.id,
+          oldValue: null,
+          newValue: { licenseNumber: input.licenseNumber, vehicleType: input.vehicleType, nationalId: input.nationalId },
+          createdAt: new Date().toISOString()
+        };
+
+        set({ auditLogs: [logEntry, ...get().auditLogs] });
+
+        return newProfile;
       }
     }),
     {
@@ -2438,7 +3102,10 @@ export const useStore = create<OneStopStore>()(
         menuItems: state.menuItems,
         auditLogs: state.auditLogs,
         adminNotifications: state.adminNotifications,
-        lastCheckBoostExpiryTime: state.lastCheckBoostExpiryTime
+        lastCheckBoostExpiryTime: state.lastCheckBoostExpiryTime,
+        commissionSettings: state.commissionSettings,
+        promotions: state.promotions,
+        driverProfiles: state.driverProfiles
       })
     }
   )

@@ -38,6 +38,7 @@ import { useStore, setupAuthListener, getHaversineDistanceKm } from './store';
 import AuthModal from './components/AuthModal';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { storage } from './firebase';
+import ActualMap from './components/ActualMap';
 import { MenuItem, MerchantProfile, Order, BusinessHours, MerchantProfileInput, MenuCategory, MenuItemVariant, VariantOption } from './types';
 
 const MOCK_MENU_ITEMS: Record<string, any[]> = {
@@ -217,7 +218,25 @@ export default function App() {
     calculateEarning,
     listMyEarnings,
     getEarningsSummary,
-    rateDriver
+    rateDriver,
+
+    // New Admin and Driver Onboarding Actions & States
+    getDashboardStats,
+    getPendingMerchants,
+    getPendingDrivers,
+    approveDriver,
+    rejectDriver,
+    getOrders,
+    updateCommissionSettings,
+    createPromotion,
+    getReports,
+    forceCancelOrder,
+    forceRefund,
+    listAuditLogs,
+    listNotifications,
+    registerDriverProfile,
+    commissionSettings,
+    promotions
   } = useStore();
 
   // Navigation tabs
@@ -262,7 +281,30 @@ export default function App() {
   });
 
   // Admin section dashboard control states
-  const [adminActiveTab, setAdminActiveTab] = useState<'pending' | 'active' | 'scheduled' | 'audit'>('pending');
+  const [adminActiveTab, setAdminActiveTab] = useState<'dashboard' | 'pending' | 'active' | 'orders_ledger' | 'settings' | 'reports' | 'audit'>('dashboard');
+  const [adminStats, setAdminStats] = useState<any>(null);
+  const [adminOrders, setAdminOrders] = useState<any[]>([]);
+  const [ordersFilterStatus, setOrdersFilterStatus] = useState<string>('ALL');
+  const [ordersFilterMerchantId, setOrdersFilterMerchantId] = useState<string>('ALL');
+  const [ordersFilterCustomerId, setOrdersFilterCustomerId] = useState<string>('');
+  const [ordersPage, setOrdersPage] = useState<number>(1);
+  const [commissionRateInput, setCommissionRateInput] = useState<number>(0.12);
+  const [promoForm, setPromoForm] = useState({
+    code: '',
+    type: 'PERCENTAGE' as 'PERCENTAGE' | 'FIXED',
+    value: 10,
+    minOrder: 0,
+    maxDiscount: 100,
+    usageLimit: 100,
+    validFrom: new Date().toISOString().split('T')[0],
+    validUntil: new Date(Date.now() + 3600000 * 24 * 30).toISOString().split('T')[0],
+    applicableMerchantIds: 'ALL' as string[] | 'ALL'
+  });
+  const [reportPeriod, setReportPeriod] = useState<'day' | 'week' | 'month'>('day');
+  const [reportsData, setReportsData] = useState<any>(null);
+  const [reportsError, setReportsError] = useState<string | null>(null);
+  const [reportsLoading, setReportsLoading] = useState<boolean>(false);
+  
   const [customApprovalCommission, setCustomApprovalCommission] = useState<Record<string, number>>({});
   const [customRejectionReason, setCustomRejectionReason] = useState<Record<string, string>>({});
 
@@ -1919,6 +1961,63 @@ export default function App() {
                           </select>
                         </div>
                       </div>
+
+                      {/* Live Interactive Map for Driver */}
+                      {(() => {
+                        const activeJob = orders.find(o => 
+                          o.driverId === currentUser?.id && 
+                          o.status !== 'DELIVERED' && 
+                          o.status !== 'CANCELLED'
+                        );
+                        const merchant = activeJob ? merchants.find(m => m.userId === activeJob.merchantId) : null;
+
+                        const mapMarkers = [
+                          {
+                            id: 'driver_self',
+                            position: { lat: userLat, lng: userLng },
+                            title: 'Your Location (Driver)',
+                            type: 'driver' as const
+                          },
+                          ...(activeJob && merchant ? [
+                            {
+                              id: `merchant_${merchant.userId}`,
+                              position: { lat: merchant.addressLat, lng: merchant.addressLng },
+                              title: `${merchant.businessName} (Pickup)`,
+                              type: 'merchant' as const
+                            },
+                            {
+                              id: 'customer_dropoff',
+                              position: { lat: -17.9300, lng: 25.8410 },
+                              title: 'Delivery Drop-off',
+                              type: 'customer' as const
+                            }
+                          ] : 
+                          merchants.map(m => ({
+                            id: `merchant_${m.userId}`,
+                            position: { lat: m.addressLat, lng: m.addressLng },
+                            title: m.businessName,
+                            type: 'merchant' as const
+                          })))
+                        ];
+
+                        const mapRoute = activeJob && merchant ? {
+                          origin: { lat: userLat, lng: userLng },
+                          destination: { lat: merchant.addressLat, lng: merchant.addressLng }
+                        } : undefined;
+
+                        return (
+                          <div className="mt-4 border-t border-emerald-900/20 pt-4">
+                            <p className="text-[10px] text-slate-400 font-bold font-mono mb-2 uppercase">Interactive Fleet Navigator:</p>
+                            <ActualMap 
+                              center={{ lat: userLat, lng: userLng }}
+                              zoom={13}
+                              markers={mapMarkers}
+                              route={mapRoute}
+                              height="260px"
+                            />
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Active Deliveries */}
@@ -3068,6 +3167,48 @@ export default function App() {
                               <p className="text-[10px] text-slate-400">Payment: {activeOrder.paymentMethod}</p>
                             </div>
                           </div>
+
+                          {/* Live Interactive Map Tracking */}
+                          {(() => {
+                            const activeOrderMerchant = merchants.find(m => m.userId === activeOrder.merchantId);
+                            const mapMarkers = [
+                              ...(activeOrderMerchant ? [{
+                                id: `merchant_${activeOrderMerchant.userId}`,
+                                position: { lat: activeOrderMerchant.addressLat, lng: activeOrderMerchant.addressLng },
+                                title: activeOrderMerchant.businessName,
+                                type: 'merchant' as const
+                              }] : []),
+                              {
+                                id: 'customer_destination',
+                                position: { lat: userLat, lng: userLng },
+                                title: 'Your Delivery Location',
+                                type: 'customer' as const
+                              },
+                              ...(trackingTelemetry ? [{
+                                id: 'driver_position',
+                                position: { lat: trackingTelemetry.latitude, lng: trackingTelemetry.longitude },
+                                title: 'Delivery Driver',
+                                type: 'driver' as const
+                              }] : [])
+                            ];
+
+                            const mapRoute = activeOrderMerchant ? {
+                              origin: { lat: activeOrderMerchant.addressLat, lng: activeOrderMerchant.addressLng },
+                              destination: { lat: userLat, lng: userLng }
+                            } : undefined;
+
+                            return (
+                              <div className="my-4">
+                                <ActualMap 
+                                  center={{ lat: userLat, lng: userLng }}
+                                  zoom={14}
+                                  markers={mapMarkers}
+                                  route={mapRoute}
+                                  height="280px"
+                                />
+                              </div>
+                            );
+                          })()}
 
                           {/* Live Coordinates display from Firestore */}
                           {trackingTelemetry && (

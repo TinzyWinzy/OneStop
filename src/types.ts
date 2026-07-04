@@ -91,7 +91,7 @@ export interface AuditLog {
   id: string;
   userId: string;
   action: string;
-  entityType: 'MerchantProfile' | 'Boost' | 'Order' | 'User';
+  entityType: 'MerchantProfile' | 'Boost' | 'Order' | 'User' | 'CommissionSetting' | 'Promotion' | 'DriverProfile';
   entityId: string;
   oldValue: any;
   newValue: any;
@@ -214,6 +214,34 @@ export interface DriverProfile {
   totalEarnings: number;
   lat: number;
   lng: number;
+  status?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
+  licenseNumber?: string;
+  vehicleType?: 'BICYCLE' | 'MOTORCYCLE' | 'CAR';
+  nationalId?: string;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+}
+
+export interface CommissionSetting {
+  id: string; // 'default' or merchant type / ID
+  rate: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface Promotion {
+  id: string;
+  code: string;
+  type: 'PERCENTAGE' | 'FIXED';
+  value: number;
+  minOrder: number;
+  maxDiscount?: number;
+  usageLimit: number;
+  usageCount: number;
+  validFrom: string;
+  validUntil: string;
+  applicableMerchantIds: string[] | 'ALL';
+  createdAt: string;
 }
 
 export interface DriverEarning {
