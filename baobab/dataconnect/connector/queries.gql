@@ -1,0 +1,227 @@
+# OneStop Marketplace Queries
+
+# listMerchants (filter by type, location, featured)
+query listMerchants($businessType: String, $addressCity: String, $isFeatured: Boolean) @auth(level: PUBLIC) {
+  merchantProfiles(
+    where: {
+      businessType: { eq: $businessType }
+      addressCity: { eq: $addressCity }
+      isFeatured: { eq: $isFeatured }
+    }
+  ) {
+    user {
+      id
+      displayName
+      phone
+      email
+    }
+    businessName
+    businessType
+    description
+    logoUrl
+    coverImageUrl
+    addressStreet
+    addressCity
+    addressLat
+    addressLng
+    deliveryRadiusKm
+    commissionRate
+    isFeatured
+    averageRating
+    totalRatings
+    status
+  }
+}
+
+# getMerchantById
+query getMerchantById($id: UUID!) @auth(level: PUBLIC) {
+  merchantProfile(key: { userId: $id }) {
+    user {
+      id
+      displayName
+      phone
+      email
+    }
+    businessName
+    businessType
+    description
+    logoUrl
+    coverImageUrl
+    addressStreet
+    addressCity
+    addressLat
+    addressLng
+    deliveryRadiusKm
+    commissionRate
+    isFeatured
+    averageRating
+    totalRatings
+    status
+    businessHours
+  }
+}
+
+# listMenuItemsByMerchant
+query listMenuItemsByMerchant($merchantId: UUID!) @auth(level: PUBLIC) {
+  menuItems(
+    where: {
+      category: { merchant: { user: { id: { eq: $merchantId } } } }
+    }
+  ) {
+    id
+    name
+    description
+    price
+    compareAtPrice
+    imageUrls
+    isAvailable
+    isPopular
+    preparationTimeMinutes
+    dietaryTags
+    allergens
+    variants
+    category {
+      id
+      name
+    }
+  }
+}
+
+# listOrdersByCustomer
+query listOrdersByCustomer($customerId: UUID!) @auth(level: USER) {
+  orders(where: { customer: { id: { eq: $customerId } } }) {
+    id
+    orderNumber
+    status
+    type
+    items
+    subtotal
+    deliveryFee
+    serviceFee
+    tax
+    discount
+    tip
+    total
+    deliveryAddress
+    deliveryInstructions
+    estimatedDeliveryTime
+    paymentMethod
+    paymentStatus
+    transactionReference
+    paidAt
+    createdAt
+    merchant {
+      businessName
+      logoUrl
+    }
+    driver {
+      id
+      displayName
+    }
+  }
+}
+
+# listOrdersByMerchant
+query listOrdersByMerchant($merchantId: UUID!) @auth(level: USER) {
+  orders(where: { merchant: { user: { id: { eq: $merchantId } } } }) {
+    id
+    orderNumber
+    status
+    type
+    items
+    subtotal
+    deliveryFee
+    serviceFee
+    tax
+    discount
+    tip
+    total
+    deliveryAddress
+    deliveryInstructions
+    estimatedDeliveryTime
+    paymentMethod
+    paymentStatus
+    transactionReference
+    paidAt
+    createdAt
+    customer {
+      id
+      displayName
+      phone
+    }
+    driver {
+      id
+      displayName
+      phone
+    }
+  }
+}
+
+# listOrdersByDriver
+query listOrdersByDriver($driverId: UUID!) @auth(level: USER) {
+  orders(where: { driver: { id: { eq: $driverId } } }) {
+    id
+    orderNumber
+    status
+    type
+    items
+    subtotal
+    deliveryFee
+    serviceFee
+    tax
+    discount
+    tip
+    total
+    deliveryAddress
+    deliveryInstructions
+    estimatedDeliveryTime
+    paymentMethod
+    paymentStatus
+    createdAt
+    merchant {
+      businessName
+      logoUrl
+      addressStreet
+      addressCity
+    }
+    customer {
+      id
+      displayName
+      phone
+    }
+  }
+}
+
+# listPendingMerchants
+query listPendingMerchants @auth(level: USER) {
+  merchantProfiles(where: { status: { eq: "PENDING_APPROVAL" } }) {
+    user {
+      id
+      displayName
+      email
+      phone
+    }
+    businessName
+    businessType
+    logoUrl
+    licenseNumber
+    taxId
+    status
+  }
+}
+
+# listPendingDrivers
+query listPendingDrivers @auth(level: USER) {
+  driverProfiles(where: { status: { eq: "PENDING_APPROVAL" } }) {
+    user {
+      id
+      displayName
+      email
+      phone
+    }
+    vehicleType
+    vehicleRegistration
+    licenseNumber
+    status
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "OneStop",
+  "description": "A service-abstracted marketplace PWA for Victoria Falls, Zimbabwe, connecting customers, merchants, and drivers with SQL Connect and Firestore tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

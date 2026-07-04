@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Base user account in OneStop marketplace matching the SQL Connect schema.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "phone": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "DRIVER", "ADMIN"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "SUSPENDED"] },
+        "isVerified": { "type": "boolean" }
+      },
+      "required": ["id", "phone", "email", "role", "status", "isVerified"]
+    },
+    "DriverLocation": {
+      "title": "Driver Location",
+      "description": "Real-time location telemetry for drivers.",
+      "type": "object",
+      "properties": {
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latitude", "longitude", "updatedAt"]
+    },
+    "OrderTracking": {
+      "title": "Order Tracking",
+      "description": "Order delivery tracing telemetry with participants mapping.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "driverId": { "type": "string" },
+        "status": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "merchantId", "status", "updatedAt"]
+    },
+    "Cart": {
+      "title": "Cart",
+      "description": "User cart persistence containing active cart items.",
+      "type": "object",
+      "properties": {
+        "cart": { "type": "array" },
+        "cartMerchantId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cart", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Full details of a placed customer order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "status": { "type": "string" },
+        "type": { "type": "string" },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "serviceFee": { "type": "number" },
+        "tax": { "type": "number" },
+        "discount": { "type": "number" },
+        "tip": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "deliveryAddress": { "type": "object" },
+        "statusHistory": { "type": "array" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "orderNumber", "customerId", "merchantId", "status", "items", "subtotal", "total", "paymentMethod", "paymentStatus", "deliveryAddress", "statusHistory", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/drivers/{driverId}/location": {
+      "schema": { "$ref": "#/entities/DriverLocation" },
+      "description": "Driver live tracking collection"
+    },
+    "/orders/{orderId}/tracking": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Order live tracking details"
+    },
+    "/carts/{userId}": {
+      "schema": { "$ref": "#/entities/Cart" },
+      "description": "Customer persistent shopping cart"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Global orders collection"
+    }
+  }
+}

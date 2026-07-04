@@ -1,0 +1,23 @@
+{
+  "projects": {
+    "default": "studio-1786310527-e2fad"
+  },
+  "targets": {
+    "studio-1786310527-e2fad": {
+      "hosting": {
+        "web": [
+          "onestop-web"
+        ],
+        "merchant": [
+          "onestop-merchant"
+        ],
+        "driver": [
+          "onestop-driver"
+        ],
+        "admin": [
+          "onestop-admin"
+        ]
+      }
+    }
+  }
+}

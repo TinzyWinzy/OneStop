@@ -1,0 +1,6 @@
+connectorId: "onestop"
+specVersion: "v1alpha"
+generate:
+  javascriptSdk:
+    outputDir: "../../shared/sdk"
+    package: "@baobab/sdk"

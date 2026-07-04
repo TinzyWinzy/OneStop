@@ -1,0 +1,208 @@
+# OneStop Marketplace Schema for Victoria Falls, Zimbabwe
+
+# 1. User (base for all personas)
+type User @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  phone: String! @unique
+  email: String! @unique
+  displayName: String
+  avatarUrl: String
+  role: String! # CUSTOMER, MERCHANT, DRIVER, ADMIN, PARTNER
+  status: String! # PENDING, ACTIVE, SUSPENDED, REJECTED
+  isVerified: Boolean! @default(expr: "false")
+  createdAt: Timestamp! @default(expr: "now()")
+  updatedAt: Timestamp
+}
+
+# 2. CustomerProfile
+type CustomerProfile @table {
+  user: User! @unique
+  defaultAddress: Any
+  savedAddresses: Any
+  preferences: Any
+}
+
+# 3. MerchantProfile
+type MerchantProfile @table {
+  user: User! @unique
+  businessName: String!
+  businessType: String! # RESTAURANT, PHARMACY, GROCERY, LAUNDRY, HOTEL, TOUR, TAXI, SOUVENIR, EXPERIENCE, OTHER
+  description: String
+  logoUrl: String
+  coverImageUrl: String
+  licenseNumber: String
+  taxId: String
+  addressStreet: String
+  addressCity: String
+  addressLat: Float
+  addressLng: Float
+  deliveryRadiusKm: Float! @default(expr: "5.0")
+  commissionRate: Float!
+  isFeatured: Boolean! @default(expr: "false")
+  featuredUntil: Timestamp
+  boostEnabled: Boolean! @default(expr: "false")
+  boostExpiresAt: Timestamp
+  averageRating: Float! @default(expr: "0.0")
+  totalRatings: Int! @default(expr: "0")
+  totalOrders: Int! @default(expr: "0")
+  businessHours: Any
+  status: String! # PENDING_APPROVAL, APPROVED, SUSPENDED
+  approvedBy: User
+  approvedAt: Timestamp
+}
+
+# 4. MenuCategory
+type MenuCategory @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  merchant: MerchantProfile!
+  name: String!
+  description: String
+  sortOrder: Int! @default(expr: "0")
+  isActive: Boolean! @default(expr: "true")
+}
+
+# 5. MenuItem
+type MenuItem @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  category: MenuCategory!
+  name: String!
+  description: String
+  price: Float!
+  compareAtPrice: Float
+  imageUrls: Any
+  isAvailable: Boolean! @default(expr: "true")
+  isPopular: Boolean! @default(expr: "false")
+  preparationTimeMinutes: Int! @default(expr: "15")
+  dietaryTags: Any
+  allergens: Any
+  variants: Any
+}
+
+# 6. Order
+type Order @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  orderNumber: String! @unique
+  customer: User!
+  merchant: MerchantProfile!
+  driver: User # Nullable until assigned
+  status: String! # PENDING, ACCEPTED, PREPARING, READY_FOR_PICKUP, PICKED_UP, IN_TRANSIT, DELIVERED, CANCELLED, REFUNDED
+  type: String! # DELIVERY, PICKUP
+  items: Any!
+  subtotal: Float!
+  deliveryFee: Float!
+  serviceFee: Float!
+  tax: Float!
+  discount: Float!
+  tip: Float!
+  total: Float!
+  deliveryAddress: Any
+  deliveryInstructions: String
+  estimatedDeliveryTime: Timestamp
+  paymentMethod: String! # ECOCASH, INNBUCKS, CARD, CASH_ON_DELIVERY
+  paymentStatus: String! # PENDING, PAID, FAILED, REFUNDED
+  transactionReference: String
+  paidAt: Timestamp
+  acceptedAt: Timestamp
+  preparedAt: Timestamp
+  pickedUpAt: Timestamp
+  deliveredAt: Timestamp
+  cancelledAt: Timestamp
+  cancellationReason: String
+  rating: Int
+  review: String
+}
+
+# 7. OrderStatusHistory
+type OrderStatusHistory @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  order: Order!
+  status: String!
+  changedBy: User!
+  changedAt: Timestamp! @default(expr: "now()")
+  notes: String
+}
+
+# 8. DriverProfile
+type DriverProfile @table {
+  user: User! @unique
+  vehicleType: String!
+  vehicleRegistration: String!
+  licenseNumber: String!
+  isAvailable: Boolean! @default(expr: "false")
+  status: String! # PENDING_APPROVAL, APPROVED, SUSPENDED, OFFLINE
+  totalDeliveries: Int! @default(expr: "0")
+  totalEarnings: Float! @default(expr: "0.0")
+  rating: Float! @default(expr: "0.0")
+  totalRatings: Int! @default(expr: "0")
+  approvedBy: User
+  approvedAt: Timestamp
+}
+
+# 9. DriverEarning
+type DriverEarning @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  driver: DriverProfile!
+  order: Order!
+  amount: Float!
+  platformFee: Float!
+  netEarning: Float!
+  status: String! # PENDING, PAID
+  paidAt: Timestamp
+}
+
+# 10. PartnerProfile
+type PartnerProfile @table {
+  user: User! @unique
+  partnerType: String! # HOTEL, CONCIERGE, AGENCY
+  businessName: String!
+  commissionRate: Float!
+  referralCode: String! @unique
+}
+
+# 11. CommissionSetting
+type CommissionSetting @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  merchantType: String!
+  commissionPercent: Float!
+  deliveryFeeBase: Float!
+  deliveryFeePerKm: Float!
+  serviceFeePercent: Float!
+  minOrderAmount: Float!
+  isActive: Boolean! @default(expr: "true")
+}
+
+# 12. PlatformCategory
+type PlatformCategory @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  name: String!
+  slug: String! @unique
+  description: String
+  icon: String
+  sortOrder: Int!
+  isActive: Boolean! @default(expr: "true")
+  merchantType: String!
+}
+
+# 13. Notification
+type Notification @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  user: User!
+  type: String!
+  title: String!
+  body: String!
+  data: Any
+  isRead: Boolean! @default(expr: "false")
+  createdAt: Timestamp! @default(expr: "now()")
+}
+
+# 14. AuditLog
+type AuditLog @table {
+  id: UUID! @default(expr: "uuid_generate_v4()")
+  user: User!
+  action: String!
+  entityType: String!
+  entityId: UUID!
+  oldValue: Any
+  newValue: Any
+  createdAt: Timestamp! @default(expr: "now()")
+}

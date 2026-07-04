@@ -1,0 +1,86 @@
+# OneStop Marketplace Mutations
+
+mutation createOrder(
+  $orderNumber: String!
+  $customerId: UUID!
+  $merchantId: UUID!
+  $status: String!
+  $type: String!
+  $items: Any!
+  $subtotal: Float!
+  $deliveryFee: Float!
+  $serviceFee: Float!
+  $tax: Float!
+  $discount: Float!
+  $tip: Float!
+  $total: Float!
+  $paymentMethod: String!
+  $paymentStatus: String!
+  $deliveryAddress: Any
+) @auth(level: USER) {
+  order_insert(
+    data: {
+      orderNumber: $orderNumber
+      customer: { id: $customerId }
+      merchant: { user: { id: $merchantId } }
+      status: $status
+      type: $type
+      items: $items
+      subtotal: $subtotal
+      deliveryFee: $deliveryFee
+      serviceFee: $serviceFee
+      tax: $tax
+      discount: $discount
+      tip: $tip
+      total: $total
+      paymentMethod: $paymentMethod
+      paymentStatus: $paymentStatus
+      deliveryAddress: $deliveryAddress
+    }
+  )
+}
+
+mutation updateOrderStatus(
+  $orderId: UUID!
+  $status: String!
+) @auth(level: USER) {
+  order_update(
+    key: { id: $orderId }
+    data: { status: $status }
+  )
+}
+
+mutation approveMerchant(
+  $merchantId: UUID!
+  $approvedByUserId: UUID!
+) @auth(level: USER) {
+  merchantProfile_update(
+    key: { userId: $merchantId }
+    data: {
+      status: "APPROVED"
+      approvedBy: { id: $approvedByUserId }
+    }
+  )
+}
+
+mutation rejectMerchant(
+  $merchantId: UUID!
+) @auth(level: USER) {
+  merchantProfile_update(
+    key: { userId: $merchantId }
+    data: { status: "SUSPENDED" }
+  )
+}
+
+mutation approveDriver(
+  $driverId: UUID!
+  $approvedByUserId: UUID!
+) @auth(level: USER) {
+  driverProfile_update(
+    key: { userId: $driverId }
+    data: {
+      status: "APPROVED"
+      approvedBy: { id: $approvedByUserId }
+    }
+  )
+}

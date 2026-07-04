@@ -1,0 +1,12 @@
+specVersion: "v1alpha"
+serviceId: "onestop"
+schema:
+  source: "./schema"
+  datasource:
+    postgresql:
+      database: "onestopdb"
+      schema: "public"
+      cloudSql:
+        instanceId: "studio-1786310527-e2fad:us-central1:onestop-db"
+connectorDirs:
+  - "./connector"
